@@ -5,31 +5,31 @@ Reads one snapshot ({"snapshot_date", "games": [...]}) from the single
 <input>/<id>.in file (or a path given on the command line) and writes
 {"ranked": [...]} with at most 10 eligible game ids to /output/<id>.out.
 
-How it works
-------------
-A breakout means: an eligible game (under 25,000 total visits) reaching
-100,000 visits within 30 days. That takes a big, sustained lift in daily
-visits, so the forecaster scores every eligible game by the chance its
-daily visits keep growing hard enough, for long enough, to cover the gap.
+What counts as a breakout
+--------------------------
+An eligible game (under 25,000 total visits) reaching 100,000 visits
+within 30 days. Closing that gap needs a large, sustained rise in daily
+visits, so each eligible game is scored by the chance its daily visits
+keep growing hard and long enough to cover the remaining gap.
 
 The score is a small logistic model fitted on the 12 public practice
-snapshots (weights.json). Its inputs are deliberately shaped around what
+snapshots (weights in weights.json). Its inputs are shaped around what
 the practice data showed actually separates breakouts from the traps:
 
 * Steady exponential growth. A log-linear fit over the 14 daily counts
-  gives a growth slope and an R^2. Breakouts are the games whose slope is
-  high *and* steady (R^2 near 1): a one-day spike that fades, or a launch
-  that is already fading, scores low even when its last days look big.
-  The second-half slope is scored separately, so a game that is speeding
-  up counts more than one that is slowing down.
+  gives a growth slope and an R^2. Breakouts are the games whose slope
+  is high *and* steady (R^2 near 1): a one-day spike that fades, or a
+  launch that is already fading, scores low even when its last days
+  look big. The second-half slope is scored on its own, so a game that
+  is speeding up counts more than one that is slowing down.
 * Level. The fitted level at the snapshot (L) has to be big enough that
   the remaining gap to 100k is closable: log(30*L / (100000 - visits))
   is a direct "coverage" feature. Games under ~300 visits/day almost
   never make it, however fast they grow.
 * Staying power. Favourites per visit and average session length are
-  noisy but real signals that growth keeps going instead of plateauing:
-  among steady growers, high favourites/session games kept growing
-  about twice as often.
+  noisy but real signals that growth keeps going instead of
+  plateauing: among steady growers, high favourites/session games kept
+  growing about twice as often.
 * Age and shape guards. Games older than ~60 days never broke out in
   practice; a single day holding most of the 14-day total (spike) is a
   trap; new launches with only a few days of history are handled with
@@ -75,7 +75,7 @@ BUCKETS = {
 ORDER = ["slope", "r2", "L", "fav", "sess", "age", "spike", "hist", "s2", "cov"]
 
 # Pick-list sizing: list ~0.6 * expected breakouts, at most 10, and only
-# games with probability >= 0.05. Answer empty when the expected count
+# games with probability >= 0.08. Answer empty when the expected count
 # is tiny or no strong steady grower exists at all.
 K_FACTOR = 0.6
 P_FLOOR = 0.05
@@ -84,6 +84,7 @@ STRONG = {"hist": 7, "r2": 0.75, "slope": 0.08, "L": 250.0}
 
 
 def _bucket(value, edges):
+    """Index of the bucket `value` falls in (0 .. len(edges))."""
     for i, edge in enumerate(edges):
         if value < edge:
             return i
@@ -116,15 +117,15 @@ def _loglin(daily):
 
 def _features(game):
     """All raw features the model reads, from one game record."""
-    daily = game["daily_visits"]
+    daily = game["daily_visits"] or [0] * 14
     fit = _loglin(daily)
     slope, fit_last, r2, n = fit if fit else (0.0, 0.0, 0.0, 0)
     level = math.exp(fit_last) if fit else 0.0
     total14 = sum(daily)
     need = 100000 - game["visits"]
     cov = math.log(max(0.01, 30.0 * level / need)) if need > 0 else 0.0
-    # Second-half slope: the growth rate over the most recent half of the
-    # window (daily[7:] for a 14-day series, daily[3:] for the 7-day
+    # Second-half slope: the growth rate over the most recent half of
+    # the window (daily[7:] for a 14-day series, daily[3:] for the 7-day
     # example), so a game that is speeding up counts more than one that
     # is slowing down.
     second = _loglin(daily[len(daily) // 2:])
